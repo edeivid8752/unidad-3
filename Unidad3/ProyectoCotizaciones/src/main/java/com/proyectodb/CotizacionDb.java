@@ -91,8 +91,14 @@ public class CotizacionDb implements dbMetodos {
         } catch (SQLException e) { throw new IllegalStateException(e.getMessage(), e); }
         finally { cerrar(); }
     }
-    @Override public ResultSet buscarActivos() { return listado(0); }
-    @Override public ResultSet buscarNoActivos() { return listado(1); }
+    // Punto 28: devuelve los registros del estado elegido (0 activo, 1 inactivo).
+    public ResultSet mostrarTabla(int status) {
+        if (status != 0 && status != 1)
+            throw new IllegalArgumentException("Estado inválido: usa 0 o 1.");
+        return listado(status);
+    }
+    @Override public ResultSet buscarActivos() { return mostrarTabla(0); }
+    @Override public ResultSet buscarNoActivos() { return mostrarTabla(1); }
     public java.util.List<Cotizacion> listarTodos() {
         java.util.List<Cotizacion> lista = new java.util.ArrayList<>();
         if (!abrir()) throw new IllegalStateException("No hay conexión con MySQL o falta migrar los estados.");

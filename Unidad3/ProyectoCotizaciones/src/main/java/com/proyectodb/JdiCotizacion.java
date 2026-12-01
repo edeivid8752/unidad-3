@@ -51,7 +51,7 @@ public class JdiCotizacion extends JDialog {
         setLocationRelativeTo(propietario);
         limpiar();
         deshabilitar();
-        recargarTabla();
+        llenarTabla();
     }
 
     private JLabel etiqueta(String texto) {
@@ -143,7 +143,7 @@ public class JdiCotizacion extends JDialog {
         addWindowListener(new java.awt.event.WindowAdapter() {
             @Override public void windowClosing(java.awt.event.WindowEvent e) { confirmarCierre(); }
         });
-        cmbStatus.addActionListener(e -> { limpiar(); deshabilitar(); recargarTabla(); });
+        cmbStatus.addActionListener(e -> { limpiar(); deshabilitar(); llenarTabla(); });
         tbDatos.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) actualizarBotonesEstado();
         });
@@ -249,7 +249,7 @@ public class JdiCotizacion extends JDialog {
             if (res < 0) throw new IllegalStateException("No se pudo conectar a MySQL. Revisa la guía de instalación.");
             if (res == 0) throw new IllegalStateException("No se encontró el registro para actualizar.");
             mostrarMensaje("Cotización guardada correctamente.", "Cotización");
-            limpiar(); deshabilitar(); recargarTabla();
+            limpiar(); deshabilitar(); llenarTabla();
         } catch (Exception ex) { error(ex); }
     }
     private void buscar() {
@@ -280,21 +280,24 @@ public class JdiCotizacion extends JDialog {
             int res = estado == 0 ? db.habilitar(id) : db.deshabilitar(id);
             if (res < 0) throw new IllegalStateException("No hay conexión con MySQL.");
             if (res == 0) throw new IllegalStateException("No se encontró el registro.");
-            limpiar(); deshabilitar(); recargarTabla();
+            limpiar(); deshabilitar(); llenarTabla();
         } catch (Exception ex) { error(ex); }
     }
-    private void recargarTabla() {
+    // Punto 29: carga la tabla desde CotizacionDb según el filtro seleccionado.
+    public void llenarTabla() {
         modelo.setRowCount(0);
         tbDatos.setToolTipText(null);
-        try {
-            for (Cotizacion c : db.listarTodos()) {
-                if (c.getStatus() != cmbStatus.getSelectedIndex()) continue;
-                modelo.addRow(new Object[] {c.getIdCotizacion(), c.getNumCotizacion(), c.getDescripcion(),
-                    moneda(c.getPrecio()), c.getPorcentaje(), c.getPlazos(),
-                    new java.text.SimpleDateFormat("dd/MM/yyyy").format(c.getFecha()), c.getStatus() == 0 ? "Activo" : "Inactivo"});
+        try (java.sql.ResultSet rs = db.mostrarTabla(cmbStatus.getSelectedIndex())) {
+            while (rs.next()) {
+                modelo.addRow(new Object[] {rs.getInt("idCotizacion"), rs.getString("numCotizacion"),
+                    rs.getString("descripcion"), moneda(rs.getFloat("precio")), rs.getFloat("porcentaje"),
+                    rs.getInt("plazos"), new java.text.SimpleDateFormat("dd/MM/yyyy").format(rs.getDate("fecha")),
+                    rs.getInt("status") == 0 ? "Activo" : "Inactivo"});
             }
-        } catch (Exception ex) { System.err.println("No se pudo cargar la tabla: " + ex.getMessage());
-            tbDatos.setToolTipText("No se pudo cargar MySQL. Revisa el README y la consola."); }
+        } catch (Exception ex) {
+            System.err.println("No se pudo cargar la tabla: " + ex.getMessage());
+            tbDatos.setToolTipText("No se pudo cargar MySQL. Revisa la conexión y la consola.");
+        }
     }
     private record Cambios(Runnable onChange) implements javax.swing.event.DocumentListener {
         @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { onChange.run(); }
