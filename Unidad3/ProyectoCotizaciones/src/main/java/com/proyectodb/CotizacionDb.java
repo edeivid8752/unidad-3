@@ -1,111 +1,256 @@
 package com.proyectodb;
 
 import java.sql.*;
+import javax.swing.table.DefaultTableModel;
 
 public class CotizacionDb implements dbMetodos {
-    private final String url = System.getenv().getOrDefault("COT_DB_URL", "jdbc:mysql://localhost:3306/proyecto_cotizaciones");
-    private final String usuario = System.getenv().getOrDefault("COT_DB_USER", "root");
-    private final String password = System.getenv().getOrDefault("COT_DB_PASSWORD", "");
+    private String MYSQLDRIVE;
+    private String SQLURLDB;
     private Connection conexion;
+    private PreparedStatement sqlConsulta;
+    private ResultSet registro;
+    private String consulta;
 
-    @Override public boolean abrir() {
+    // constructor
+    public CotizacionDb(){
+        this.MYSQLDRIVE = "com.mysql.jdbc.Driver";
+        this.SQLURLDB = "jdbc:mysql://localhost:3306/sistemas?user=root&password=contraseña de su base de datos";
+    }
+
+    public void mostrarTabla(ResultSet r,javax.swing.JTable tabla){
+        DefaultTableModel modelo = new DefaultTableModel();
         try {
-            if (conexion == null || conexion.isClosed()) {
-                conexion = DriverManager.getConnection(url, usuario, password);
-                // Impide interpretar al revés registros del proyecto anterior.
-                try (PreparedStatement ps = conexion.prepareStatement(
-                        "SELECT COLUMN_DEFAULT FROM information_schema.COLUMNS "
-                        + "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='Cotizacion' AND COLUMN_NAME='status'");
-                     ResultSet rs = ps.executeQuery()) {
-                    if (!rs.next() || !"0".equals(rs.getString(1))) {
-                        throw new SQLException("Ejecuta base_de_datos.sql (instalación nueva) o migrar_estados.sql (versión anterior).");
-                    }
+            ResultSetMetaData meta = r.getMetaData();
+            int columnas = meta.getColumnCount();
+            for(int i=1; i<=columnas; i++) {
+                System.out.println(i + ":" + meta.getColumnName(i));
+                modelo.addColumn(meta.getColumnName(i));
+            }
+            // agrgegar registros
+            while(r.next()){
+                Object [] fila = new Object[columnas];
+                for(int i=0;i<=columnas-1;i++){
+                    System.out.println("valor" + r.getObject(i+1));
+                    fila[i] = r.getObject(i+1);
                 }
+                modelo.addRow(fila);
             }
-            return true;
-        } catch (SQLException e) { System.err.println("Error de conexión: " + e.getMessage()); cerrar(); return false; }
+            //asignar tabla
+            tabla.setModel(modelo);
+        }catch(SQLException e){
+            System.err.println("Surgio error al meter en la tabla " + e.getMessage());
+        }
     }
-    @Override public boolean cerrar() {
-        try {
-            if (conexion != null) conexion.close();
-            conexion = null;
-            return true;
-        } catch (SQLException e) { System.err.println(e.getMessage()); return false; }
-    }
-    public String probarConexion() {
-        if (!abrir()) return "No se pudo conectar. Revisa MySQL, la base y las credenciales.";
-        cerrar();
-        return "Conexión correcta a MySQL.";
-    }
-    private int ejecutar(String sql, Object... datos) {
-        if (!abrir()) return -1;
-        try (PreparedStatement ps = conexion.prepareStatement(sql)) {
-            for (int i = 0; i < datos.length; i++) ps.setObject(i + 1, datos[i]);
-            return ps.executeUpdate();
-        } catch (SQLException e) { throw new IllegalStateException("Error en la base de datos: " + e.getMessage(), e); }
-        finally { cerrar(); }
-    }
-    private Object consultarUno(String sql, Object valor) {
-        if (!abrir()) throw new IllegalStateException("No hay conexión con MySQL o falta migrar los estados.");
-        try (PreparedStatement ps = conexion.prepareStatement(sql)) {
-            ps.setObject(1, valor);
-            try (ResultSet rs = ps.executeQuery()) { return rs.next() ? convertir(rs) : null; }
-        } catch (SQLException e) { throw new IllegalStateException(e.getMessage(), e); }
-        finally { cerrar(); }
-    }
-    private Cotizacion convertir(ResultSet rs) throws SQLException {
-        return new Cotizacion(rs.getInt("idCotizacion"), rs.getString("numCotizacion"),
-            rs.getString("descripcion"), rs.getFloat("porcentaje"), rs.getFloat("precio"),
-            rs.getInt("plazos"), rs.getDate("fecha"), rs.getInt("status"));
-    }
-    private Object[] valores(Cotizacion c) {
-        if (c.getFecha() == null) throw new IllegalArgumentException("La fecha es obligatoria");
-        return new Object[] {c.getNumCotizacion(), c.getDescripcion(), c.getPrecio(),
-            c.getPorcentaje(), c.getPlazos(), new java.sql.Date(c.getFecha().getTime()), c.getStatus()};
-    }
-    @Override public int insertar(Object obj) {
-        return ejecutar("INSERT INTO Cotizacion(numCotizacion,descripcion,precio,porcentaje,plazos,fecha,status) VALUES (?,?,?,?,?,?,?)", valores((Cotizacion) obj));
-    }
-    @Override public int actualizar(Object obj) {
-        Cotizacion c = (Cotizacion) obj;
-        Object[] valores = valores(c);
-        return ejecutar("UPDATE Cotizacion SET numCotizacion=?,descripcion=?,precio=?,porcentaje=?,plazos=?,fecha=?,status=? WHERE idCotizacion=?",
-            valores[0],valores[1],valores[2],valores[3],valores[4],valores[5],valores[6],c.getIdCotizacion());
-    }
-    @Override public int habilitar(int id) { return ejecutar("UPDATE Cotizacion SET status=0 WHERE idCotizacion=?", id); }
-    @Override public int deshabilitar(int id) { return ejecutar("UPDATE Cotizacion SET status=1 WHERE idCotizacion=?", id); }
-    @Override public Object buscarId(int id) { return consultarUno("SELECT * FROM Cotizacion WHERE idCotizacion=?", id); }
-    @Override public Object buscar(String num) { return consultarUno("SELECT * FROM Cotizacion WHERE numCotizacion=?", num); }
-    @Override public int borrar(int id) { return ejecutar("DELETE FROM Cotizacion WHERE idCotizacion=?", id); }
 
-    // Estos ResultSet se devuelven desconectados mediante CachedRowSet para evitar fugas de conexiones.
-    private ResultSet listado(int status) {
-        if (!abrir()) throw new IllegalStateException("No hay conexión con MySQL o falta migrar los estados.");
-        try (PreparedStatement ps = conexion.prepareStatement("SELECT * FROM Cotizacion WHERE status=? ORDER BY idCotizacion DESC")) {
-            ps.setInt(1, status);
-            try (ResultSet rs = ps.executeQuery()) {
-                javax.sql.rowset.CachedRowSet copia = javax.sql.rowset.RowSetProvider.newFactory().createCachedRowSet();
-                copia.populate(rs);
-                return copia;
+    // implementar los metodos de la interface de dbMetodos
+    @Override
+    public boolean abrir() {
+        boolean exito = false;
+        try {
+            // abrir la base de datos
+            this.conexion = DriverManager.getConnection(SQLURLDB);
+            exito = true;
+        } catch(SQLException e){
+            exito = false;
+        }
+        return exito;
+    }
+
+    @Override
+    public boolean cerrar() {
+        boolean exito = false;
+        try {
+            if(!conexion.isClosed()){
+                conexion.close();
+                exito = true;
             }
-        } catch (SQLException e) { throw new IllegalStateException(e.getMessage(), e); }
-        finally { cerrar(); }
+        } catch(SQLException e){ exito = false; }
+        return exito;
     }
-    // Punto 28: devuelve los registros del estado elegido (0 activo, 1 inactivo).
-    public ResultSet mostrarTabla(int status) {
-        if (status != 0 && status != 1)
-            throw new IllegalArgumentException("Estado inválido: usa 0 o 1.");
-        return listado(status);
+
+    @Override
+    public int insertar(Object obj) {
+        Cotizacion cot = (Cotizacion) obj;
+        int id=0;
+        try {
+            this.abrir();
+            this.consulta = "INSERT INTO Cotizacion(numCotizacion,descripcion,"
+                    + "precio,porcentaje,plazos,fecha,status) "
+                    + "value(?,?,?,?,?,?,?)";
+            this.sqlConsulta = this.conexion.prepareStatement(this.consulta);
+            // agregar valores a la consulta
+            this.sqlConsulta.setString(1, cot.getNumCotizacion());
+            this.sqlConsulta.setString(2, cot.getDescripcion());
+            this.sqlConsulta.setFloat(3, cot.getPrecio());
+            this.sqlConsulta.setFloat(4, cot.getPorcentaje());
+            this.sqlConsulta.setInt(5, cot.getPlazos());
+            this.sqlConsulta.setDate(6, cot.getFecha());
+            // nota la fecha debe de ser del paquete java.sql.Date
+            this.sqlConsulta.setInt(7, cot.getStatus());
+            id = this.sqlConsulta.executeUpdate();
+        } catch(SQLException e) {
+            System.out.println("Surgio un error " + e.getMessage());
+            id=-1;
+        }
+        return id;
     }
-    @Override public ResultSet buscarActivos() { return mostrarTabla(0); }
-    @Override public ResultSet buscarNoActivos() { return mostrarTabla(1); }
-    public java.util.List<Cotizacion> listarTodos() {
-        java.util.List<Cotizacion> lista = new java.util.ArrayList<>();
-        if (!abrir()) throw new IllegalStateException("No hay conexión con MySQL o falta migrar los estados.");
-        try (Statement st = conexion.createStatement(); ResultSet rs = st.executeQuery("SELECT * FROM Cotizacion ORDER BY idCotizacion DESC")) {
-            while (rs.next()) lista.add(convertir(rs));
-            return lista;
-        } catch (SQLException e) { throw new IllegalStateException(e.getMessage(), e); }
-        finally { cerrar(); }
+
+    @Override
+    public int actualizar(Object obj) {
+        Cotizacion cot = (Cotizacion) obj;
+        int id=0;
+        try {
+            this.abrir();
+            this.consulta = "update Cotizacion set numCotizacion = ?, descripcion = ?,"
+                    + "precio = ?, porcentaje = ?, plazos = ?, "
+                    + "fecha = ?, status = ? where idCotizacion = ?";
+            this.sqlConsulta = this.conexion.prepareStatement(this.consulta);
+            // agregar valores a la consulta
+            this.sqlConsulta.setString(1, cot.getNumCotizacion());
+            this.sqlConsulta.setString(2, cot.getDescripcion());
+            this.sqlConsulta.setFloat(3, cot.getPrecio());
+            this.sqlConsulta.setFloat(4, cot.getPorcentaje());
+            this.sqlConsulta.setInt(5, cot.getPlazos());
+            this.sqlConsulta.setDate(6, cot.getFecha());
+            // nota la fecha debe de ser del paquete java.sql.Date
+            this.sqlConsulta.setInt(7, cot.getStatus());
+            this.sqlConsulta.setInt(8, cot.getIdCotizacion());
+            id = this.sqlConsulta.executeUpdate();
+        } catch(SQLException e) {
+            System.out.println("Surgio un error " + e.getMessage());
+            id=-1;
+        }
+        System.err.println("I " + id);
+        return id;
+    }
+
+    @Override
+    public int habilitar(int id) {
+        int idres=0;
+        try {
+            this.abrir();
+            this.consulta = "update Cotizacion set status = ? where idCotizacion = ?";
+            this.sqlConsulta = this.conexion.prepareStatement(this.consulta);
+            this.sqlConsulta.setInt(1, 0);
+            this.sqlConsulta.setInt(2, id);
+            idres=this.sqlConsulta.executeUpdate();
+            this.cerrar();
+        } catch(SQLException e){
+            System.err.println("Surgio un error " + e.getMessage());
+            idres=-1;
+        }
+        return idres;
+    }
+
+    @Override
+    public int deshabilitar(int id) {
+        int idres=0;
+        try {
+            this.abrir();
+            this.consulta = "update Cotizacion set status = ? where idCotizacion = ?";
+            this.sqlConsulta = this.conexion.prepareStatement(this.consulta);
+            this.sqlConsulta.setInt(1, 1);
+            this.sqlConsulta.setInt(2, id);
+            idres=this.sqlConsulta.executeUpdate();
+            this.cerrar();
+        } catch(SQLException e){
+            System.err.println("Surgio un error " + e.getMessage());
+            idres=-1;
+        }
+        return idres;
+    }
+
+    @Override
+    public Object buscarId(int id){
+        Cotizacion cot = new Cotizacion();
+        try {
+            if(!this.abrir()) return cot;
+            this.consulta = "select * from Cotizacion where idCotizacion = ?";
+            this.sqlConsulta = this.conexion.prepareStatement(this.consulta);
+            this.sqlConsulta.setInt(1,id);
+            this.registro = this.sqlConsulta.executeQuery();
+            if(this.registro.next()){
+                cot.setIdCotizacion(this.registro.getInt("idCotizacion"));
+                cot.setNumCotizacion(this.registro.getString("numCotizacion"));
+                cot.setDescripcion(this.registro.getString("descripcion"));
+                cot.setPrecio(this.registro.getFloat("precio"));
+                cot.setPorcentaje(this.registro.getFloat("porcentaje"));
+                cot.setPlazos(this.registro.getInt("plazos"));
+                cot.setFecha(this.registro.getDate("fecha"));
+                cot.setStatus(this.registro.getInt("status"));
+            }
+        }catch(SQLException e){
+            System.err.println("Surgio un error " + e.getMessage());
+        }finally{this.cerrar();}
+        return cot;
+    }
+
+    @Override
+    public ResultSet buscarActivos(){
+        try {
+            if(!this.abrir()) return null;
+            this.consulta = "select * from Cotizacion where status = 0";
+            this.sqlConsulta = this.conexion.prepareStatement(this.consulta);
+            this.registro = this.sqlConsulta.executeQuery();
+        }catch(SQLException e){
+            System.err.println("Surgio un error " + e.getMessage());
+            this.cerrar();
+        }
+        return this.registro;
+    }
+
+    @Override
+    public ResultSet buscarNoActivos(){
+        try {
+            if(!this.abrir()) return null;
+            this.consulta = "select * from Cotizacion where status = 1";
+            this.sqlConsulta = this.conexion.prepareStatement(this.consulta);
+            this.registro = this.sqlConsulta.executeQuery();
+        }catch(SQLException e){
+            System.err.println("Surgio un error " + e.getMessage());
+            this.cerrar();
+        }
+        return this.registro;
+    }
+
+    @Override
+    public int borrar(int id){
+        int idres=0;
+        try {
+            if(!this.abrir()) return -1;
+            this.consulta = "delete from Cotizacion where idCotizacion = ?";
+            this.sqlConsulta = this.conexion.prepareStatement(this.consulta);
+            this.sqlConsulta.setInt(1,id);
+            idres=this.sqlConsulta.executeUpdate();
+        }catch(SQLException e){
+            System.err.println("Surgio un error " + e.getMessage());
+            idres=-1;
+        }finally{this.cerrar();}
+        return idres;
+    }
+
+    @Override
+    public Object buscar(String num){
+        Cotizacion cot = new Cotizacion();
+        try {
+            if(!this.abrir()) return cot;
+            this.consulta = "select * from Cotizacion where numCotizacion = ?";
+            this.sqlConsulta = this.conexion.prepareStatement(this.consulta);
+            this.sqlConsulta.setString(1,num);
+            this.registro = this.sqlConsulta.executeQuery();
+            if(this.registro.next()){
+                cot.setIdCotizacion(this.registro.getInt("idCotizacion"));
+                cot.setNumCotizacion(this.registro.getString("numCotizacion"));
+                cot.setDescripcion(this.registro.getString("descripcion"));
+                cot.setPrecio(this.registro.getFloat("precio"));
+                cot.setPorcentaje(this.registro.getFloat("porcentaje"));
+                cot.setPlazos(this.registro.getInt("plazos"));
+                cot.setFecha(this.registro.getDate("fecha"));
+                cot.setStatus(this.registro.getInt("status"));
+            }
+        }catch(SQLException e){
+            System.err.println("Surgio un error " + e.getMessage());
+        }finally{this.cerrar();}
+        return cot;
     }
 }

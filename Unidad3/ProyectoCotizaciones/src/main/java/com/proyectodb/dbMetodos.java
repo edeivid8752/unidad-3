@@ -3,15 +3,15 @@ package com.proyectodb;
 import java.sql.ResultSet;
 
 public interface dbMetodos {
-    boolean abrir();
-    boolean cerrar();
-    int insertar(Object obj);
-    int actualizar(Object obj);
-    int habilitar(int id);
-    int deshabilitar(int id);
-    Object buscarId(int id);
-    ResultSet buscarActivos();
-    ResultSet buscarNoActivos();
-    int borrar(int id);
-    Object buscar(String num);
+    public boolean abrir();
+    public boolean cerrar();
+    public int insertar(Object obj);
+    public int actualizar(Object obj);
+    public int habilitar(int id);
+    public int deshabilitar(int id);
+    public Object buscarId(int id);
+    public ResultSet buscarActivos();
+    public ResultSet buscarNoActivos();
+    public int borrar(int id);
+    public Object buscar(String num);
 }
